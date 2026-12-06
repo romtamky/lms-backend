@@ -19,12 +19,14 @@ model User {
 }
 
 model Language {
-  id       Int      @id @default(autoincrement())
-  name     String
-  code     String
-  imageUrl String?
-  lessons  Lesson[]
+  id        Int        @id @default(autoincrement())
+  name      String
+  code      String     @unique
+  imageUrl  String?
+  lessons   Lesson[]
+  studyLogs StudyLog[]
 }
+
 
 model Lesson {
   id         Int            @id @default(autoincrement())
@@ -62,10 +64,11 @@ model UserProgress {
 }
 
 model StudyLog {
-  id      Int    @id @default(autoincrement())
-  userId  Int
-  date    String
-  seconds Int    @default(0)
-
-  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id         Int       @id @default(autoincrement())
+  userId     Int
+  languageId Int?
+  date       String
+  seconds    Int       @default(0)
+  user       User      @relation(fields: [userId], references: [id])
+  language   Language? @relation(fields: [languageId], references: [id])
 }
