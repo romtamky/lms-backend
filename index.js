@@ -272,12 +272,10 @@ app.post("/api/progress/ping", async (req, res) => {
           where: { id: existingLog.id },
           data: { seconds: existingLog.seconds + 5 },
         });
-        console.log("⏱️ Đã cộng StudyLog:", updated);
       } else {
         const created = await prisma.studyLog.create({
           data: { userId: parseInt(userId), date: today, seconds: 5 },
         });
-        console.log("🆕 Đã tạo StudyLog:", created);
       }
     }
 
