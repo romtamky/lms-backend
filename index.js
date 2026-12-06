@@ -233,7 +233,7 @@ app.get("/api/lessons/:id", async (req, res) => {
 });
 
 // --------------------------------------------------
-// API 5 & API 6: LƯU TIẾN ĐỘ, GHI NHẬN THỜI GIAN HỌC & NỘP BÀI
+// API 5 & API 6: LƯU TIẾN ĐỘ, GHI NHẬN THỜI GIAN HỌC THEO NGÔN NGỮ & NỘP BÀI
 // --------------------------------------------------
 app.post("/api/progress/ping", async (req, res) => {
   const { userId, lessonId, currentTime, isEnded } = req.body;
@@ -261,20 +261,35 @@ app.post("/api/progress/ping", async (req, res) => {
       },
     });
 
-   // 🛠️ CỘNG DỒN 5 GIÂY THỜI GIAN HỌC VÀO BẢNG STUDYLOG
+    // 🛠️ CỘNG DỒN 5 GIÂY THỜI GIAN HỌC THEO TỪNG NGÔN NGỮ VÀO STUDYLOG
     if (!isEnded) {
+      const lessonInfo = await prisma.lesson.findUnique({
+        where: { id: parseInt(lessonId) },
+        select: { languageId: true },
+      });
+      const langId = lessonInfo ? lessonInfo.languageId : null;
       const today = getVNDateString();
+
       const existingLog = await prisma.studyLog.findFirst({
-        where: { userId: parseInt(userId), date: today },
+        where: {
+          userId: parseInt(userId),
+          date: today,
+          languageId: langId,
+        },
       });
       if (existingLog) {
-        const updated = await prisma.studyLog.update({
+        await prisma.studyLog.update({
           where: { id: existingLog.id },
           data: { seconds: existingLog.seconds + 5 },
         });
       } else {
-        const created = await prisma.studyLog.create({
-          data: { userId: parseInt(userId), date: today, seconds: 5 },
+        await prisma.studyLog.create({
+          data: {
+            userId: parseInt(userId),
+            languageId: langId,
+            date: today,
+            seconds: 5,
+          },
         });
       }
     }
@@ -456,10 +471,13 @@ app.get("/api/admin/users", async (req, res) => {
   }
 });
 
-// 🛠️ API 11: BÁO CÁO THỜI GIAN HỌC THEO NGÀY / TUẦN / THÁNG / NĂM
+// 🛠️ API 11: BÁO CÁO THỜI GIAN HỌC THEO NGÔN NGỮ & NGÀY / TUẦN / THÁNG / NĂM
 app.get("/api/admin/study-report", async (req, res) => {
   const userId = parseInt(req.query.userId);
-  const period = req.query.period || "day"; // day | week | month | year
+  const period = req.query.period || "day";
+  const languageId = req.query.languageId
+    ? parseInt(req.query.languageId)
+    : null;
 
   if (!userId) return res.status(400).json({ error: "Thiếu userId!" });
 
@@ -478,18 +496,33 @@ app.get("/api/admin/study-report", async (req, res) => {
       startDateStr = `${year}-01-01`;
     }
 
+    const whereClause = {
+      userId: userId,
+      date: { gte: startDateStr, lte: todayStr },
+    };
+    if (languageId) {
+      whereClause.languageId = languageId;
+    }
+
     const logs = await prisma.studyLog.findMany({
-      where: {
-        userId: userId,
-        date: {
-          gte: startDateStr,
-          lte: todayStr,
-        },
-      },
-      orderBy: { date: "desc" },
+      where: whereClause,
+      include: { language: true },
+      orderBy: [{ date: "desc" }, { languageId: "asc" }],
     });
 
     const totalSeconds = logs.reduce((sum, item) => sum + item.seconds, 0);
+
+    // Gom nhóm tổng thời gian theo từng ngôn ngữ
+    const langMap = {};
+    logs.forEach((item) => {
+      const langName = item.language ? item.language.name : "Chưa phân loại";
+      if (!langMap[langName]) langMap[langName] = 0;
+      langMap[langName] += item.seconds;
+    });
+    const byLanguage = Object.keys(langMap).map((name) => ({
+      languageName: name,
+      seconds: langMap[name],
+    }));
 
     res.json({
       success: true,
@@ -497,6 +530,7 @@ app.get("/api/admin/study-report", async (req, res) => {
       startDate: startDateStr,
       endDate: todayStr,
       totalSeconds,
+      byLanguage,
       logs,
     });
   } catch (error) {
