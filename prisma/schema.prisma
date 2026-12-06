@@ -15,6 +15,7 @@ model User {
   role       String         @default("student")
   createdAt  DateTime       @default(now())
   progresses UserProgress[]
+  studyLogs  StudyLog[]
 }
 
 model Language {
@@ -55,7 +56,16 @@ model UserProgress {
   maxWatchTime Float   @default(0)
   isVideoDone  Boolean @default(false)
   isQuizPassed Boolean @default(false)
-  
+
   user         User    @relation(fields: [userId], references: [id])
   lesson       Lesson  @relation(fields: [lessonId], references: [id])
+}
+
+model StudyLog {
+  id      Int    @id @default(autoincrement())
+  userId  Int
+  date    String
+  seconds Int    @default(0)
+
+  user    User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
