@@ -261,26 +261,29 @@ app.post("/api/progress/ping", async (req, res) => {
       },
     });
 
-    // 🛠️ CỘNG DỒN 5 GIÂY THỜI GIAN HỌC VÀO BẢNG STUDYLOG
+   // 🛠️ CỘNG DỒN 5 GIÂY THỜI GIAN HỌC VÀO BẢNG STUDYLOG
     if (!isEnded) {
       const today = getVNDateString();
       const existingLog = await prisma.studyLog.findFirst({
         where: { userId: parseInt(userId), date: today },
       });
       if (existingLog) {
-        await prisma.studyLog.update({
+        const updated = await prisma.studyLog.update({
           where: { id: existingLog.id },
           data: { seconds: existingLog.seconds + 5 },
         });
+        console.log("⏱️ Đã cộng StudyLog:", updated);
       } else {
-        await prisma.studyLog.create({
+        const created = await prisma.studyLog.create({
           data: { userId: parseInt(userId), date: today, seconds: 5 },
         });
+        console.log("🆕 Đã tạo StudyLog:", created);
       }
     }
 
     res.json({ success: true, maxWatchTime: newMaxTime });
   } catch (error) {
+    console.error("❌ Lỗi ping/StudyLog:", error);
     res.status(500).json({ error: "Lỗi cập nhật tiến độ!" });
   }
 });
