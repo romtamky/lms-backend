@@ -10,13 +10,19 @@ const PORT = 3000;
 app.use(cors());
 app.use(express.json());
 
+// Hàm lấy ngày hiện tại theo múi giờ Việt Nam (UTC+7) định dạng YYYY-MM-DD
+function getVNDateString(dateObj = new Date()) {
+  const vnTime = new Date(dateObj.getTime() + 7 * 60 * 60 * 1000);
+  return vnTime.toISOString().split("T")[0];
+}
+
 // Kiểm tra Server
 app.get("/", (req, res) => {
   res.send("Xin chào! Server LMS Đa Ngôn Ngữ đang hoạt động ngon lành!");
 });
 
 // ==================================================
-// TÍNH NĂNG MỚI: QUẢN LÝ NGÔN NGỮ (KHÓA HỌC)
+// TÍNH NĂNG: QUẢN LÝ NGÔN NGỮ (KHÓA HỌC)
 // ==================================================
 
 app.get("/api/languages", async (req, res) => {
@@ -227,7 +233,7 @@ app.get("/api/lessons/:id", async (req, res) => {
 });
 
 // --------------------------------------------------
-// API 5 & API 6: LƯU TIẾN ĐỘ & NỘP BÀI
+// API 5 & API 6: LƯU TIẾN ĐỘ, GHI NHẬN THỜI GIAN HỌC & NỘP BÀI
 // --------------------------------------------------
 app.post("/api/progress/ping", async (req, res) => {
   const { userId, lessonId, currentTime, isEnded } = req.body;
@@ -235,11 +241,15 @@ app.post("/api/progress/ping", async (req, res) => {
     return res.status(400).json({ error: "Thiếu thông tin!" });
   try {
     let progress = await prisma.userProgress.findFirst({
-      where: { userId: userId, lessonId: lessonId },
+      where: { userId: parseInt(userId), lessonId: parseInt(lessonId) },
     });
     if (!progress) {
       progress = await prisma.userProgress.create({
-        data: { userId: userId, lessonId: lessonId, maxWatchTime: 0 },
+        data: {
+          userId: parseInt(userId),
+          lessonId: parseInt(lessonId),
+          maxWatchTime: 0,
+        },
       });
     }
     const newMaxTime = Math.max(progress.maxWatchTime, currentTime);
@@ -250,6 +260,25 @@ app.post("/api/progress/ping", async (req, res) => {
         isVideoDone: isEnded ? true : progress.isVideoDone,
       },
     });
+
+    // 🛠️ CỘNG DỒN 5 GIÂY THỜI GIAN HỌC VÀO BẢNG STUDYLOG
+    if (!isEnded) {
+      const today = getVNDateString();
+      const existingLog = await prisma.studyLog.findFirst({
+        where: { userId: parseInt(userId), date: today },
+      });
+      if (existingLog) {
+        await prisma.studyLog.update({
+          where: { id: existingLog.id },
+          data: { seconds: existingLog.seconds + 5 },
+        });
+      } else {
+        await prisma.studyLog.create({
+          data: { userId: parseInt(userId), date: today, seconds: 5 },
+        });
+      }
+    }
+
     res.json({ success: true, maxWatchTime: newMaxTime });
   } catch (error) {
     res.status(500).json({ error: "Lỗi cập nhật tiến độ!" });
@@ -260,19 +289,14 @@ app.post("/api/quiz/submit", async (req, res) => {
   const { userId, lessonId, userAnswers } = req.body;
   if (!userId || !lessonId || !userAnswers)
     return res.status(400).json({ error: "Thiếu thông tin nộp bài!" });
-  
+
   try {
     const lesson = await prisma.lesson.findUnique({
       where: { id: parseInt(lessonId) },
       include: { questions: true },
     });
-    
-    // 🛠️ ĐÃ CẬP NHẬT: Lấy toàn bộ số lượng câu hỏi thực tế (không giới hạn 10 câu nữa)
+
     const totalQuestionsInExam = lesson.questions.length;
-    
-    // Lưu ý: Đã xóa phần báo lỗi nếu thiếu câu trả lời. 
-    // Lý do: Nếu người dùng hết 20s không kịp click, mảng userAnswers sẽ bị thiếu câu đó, 
-    // và hệ thống vẫn tiến hành chấm (câu thiếu xem như sai).
 
     let correctCount = 0;
     userAnswers.forEach((userAns) => {
@@ -287,7 +311,6 @@ app.post("/api/quiz/submit", async (req, res) => {
       }
     });
 
-    // 🛠️ ĐÃ CẬP NHẬT: Phải đúng 100% số câu hỏi mới qua bài
     const passThreshold = totalQuestionsInExam;
     const isPassed = correctCount >= passThreshold && totalQuestionsInExam > 0;
 
@@ -334,10 +357,7 @@ app.get("/api/admin/lessons", async (req, res) => {
   try {
     const lessons = await prisma.lesson.findMany({
       include: { questions: true, language: true },
-      orderBy: [
-        { languageId: "asc" },
-        { orderIndex: "asc" },
-      ],
+      orderBy: [{ languageId: "asc" }, { orderIndex: "asc" }],
     });
     res.json({ data: lessons });
   } catch (error) {
@@ -355,11 +375,9 @@ app.post("/api/admin/lessons", async (req, res) => {
     !questions ||
     questions.length === 0
   ) {
-    return res
-      .status(400)
-      .json({
-        error: "Vui lòng điền đầy đủ thông tin bài học và ít nhất 1 câu hỏi!",
-      });
+    return res.status(400).json({
+      error: "Vui lòng điền đầy đủ thông tin bài học và ít nhất 1 câu hỏi!",
+    });
   }
 
   try {
@@ -424,8 +442,70 @@ app.put("/api/admin/lessons/:id", async (req, res) => {
   }
 });
 
+// 🛠️ API 10: LẤY DANH SÁCH TÀI KHOẢN ĐỂ XEM BÁO CÁO
+app.get("/api/admin/users", async (req, res) => {
+  try {
+    const users = await prisma.user.findMany({
+      select: { id: true, phone: true, role: true, createdAt: true },
+      orderBy: { createdAt: "desc" },
+    });
+    res.json({ success: true, data: users });
+  } catch (error) {
+    res.status(500).json({ error: "Lỗi lấy danh sách tài khoản!" });
+  }
+});
+
+// 🛠️ API 11: BÁO CÁO THỜI GIAN HỌC THEO NGÀY / TUẦN / THÁNG / NĂM
+app.get("/api/admin/study-report", async (req, res) => {
+  const userId = parseInt(req.query.userId);
+  const period = req.query.period || "day"; // day | week | month | year
+
+  if (!userId) return res.status(400).json({ error: "Thiếu userId!" });
+
+  try {
+    const now = new Date();
+    const todayStr = getVNDateString(now);
+    const [year, month] = todayStr.split("-");
+    let startDateStr = todayStr;
+
+    if (period === "week") {
+      const weekAgo = new Date(now.getTime() - 6 * 24 * 60 * 60 * 1000);
+      startDateStr = getVNDateString(weekAgo);
+    } else if (period === "month") {
+      startDateStr = `${year}-${month}-01`;
+    } else if (period === "year") {
+      startDateStr = `${year}-01-01`;
+    }
+
+    const logs = await prisma.studyLog.findMany({
+      where: {
+        userId: userId,
+        date: {
+          gte: startDateStr,
+          lte: todayStr,
+        },
+      },
+      orderBy: { date: "desc" },
+    });
+
+    const totalSeconds = logs.reduce((sum, item) => sum + item.seconds, 0);
+
+    res.json({
+      success: true,
+      period,
+      startDate: startDateStr,
+      endDate: todayStr,
+      totalSeconds,
+      logs,
+    });
+  } catch (error) {
+    console.error("Lỗi báo cáo:", error);
+    res.status(500).json({ error: "Lỗi lấy báo cáo thời gian học!" });
+  }
+});
+
 // --------------------------------------------------
-// LỆNH KHỞI ĐỘNG SERVER (DUY NHẤT Ở CUỐI FILE)
+// LỆNH KHỞI ĐỘNG SERVER
 // --------------------------------------------------
 app.listen(PORT, () => {
   console.log(`🚀 Server đang chạy tại: http://localhost:${PORT}`);
